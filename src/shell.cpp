@@ -97,13 +97,18 @@ void Shell::executeGit(const std::vector<std::string>& a) {
     } else if (cmd == "log") {
         std::cout << repo->log();
     } else if (cmd == "branch") {
-      if (a.size() != 2) {
-        throw std::runtime_error("Usage: git branch");
+      if (a.size() == 2) {
+        std::cout<<repo->branchList();
+      } else if(a.size()==3){
+        repo->createBranch(a[2]);
+      }else{
+
+        throw std::runtime_error("Usage: git branch [<BRANCH_NAME>]");
     }
-    std::cout << repo->branchList();
+    ;
 
     } else {
-        throw std::runtime_error("Unknown git command: "+ cmd);
+        throw std::runtime_error("Unstd::cout << repo->branchList()known git command: "+ cmd);
     }
 
 }

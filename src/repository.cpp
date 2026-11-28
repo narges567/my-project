@@ -1,6 +1,7 @@
 #include "repository.h"
 #include <stdexcept>
 #include <ctime>
+#include <cctype>
 
 Repository::Repository(Directory* rootDir)
     : rootDir(rootDir), currentBranch("main"), headCommit(0) {
@@ -230,4 +231,13 @@ std::string Repository::branchList() const {
         out += pair.first + "\n";
     }
     return out;
+}
+
+void Repository::createBranch(const std::string&name) {
+    if (headCommit ==0) throw std::runtime_error("No commits yet");
+    if(branches.count(name) >0) throw std::runtime_error("Branch already exists");
+    bool digits = true ;
+    for (char c : name ) if (!isdigit((unsigned char)c)) digits = false;
+if(digits) throw std::runtime_error("Invalid branch name");
+branches[name] = headCommit;
 }
