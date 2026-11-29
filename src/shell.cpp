@@ -54,6 +54,7 @@ void Shell::executeGit(const std::vector<std::string>& a) {
             user.setName(a[3]);
         } else if (a[2] == "user.email") {
             user.setEmail(a[3]);
+            
         } else {
             throw std::runtime_error("Unknown config key: " + a[2]);
         }
@@ -97,19 +98,23 @@ void Shell::executeGit(const std::vector<std::string>& a) {
     } else if (cmd == "log") {
         std::cout << repo->log();
     } else if (cmd == "branch") {
-      if (a.size() == 2) {
-        std::cout<<repo->branchList();
-      } else if(a.size()==3 && a[2] !="-d"){
-        repo->createBranch(a[2]);
-      }else if (a.size() ==4 && a[2] == "-d") {
-        repo->deleteBranch(a[3]);
-      } else{
-        throw std::runtime_error("Usage: git branch [-d] [<BRANCH_NAME>]");
-      }
-    
-}else {
-    throw std::runtime_error("Unknown git command: " + cmd);
-}
+        if (a.size() == 2) {
+            std::cout << repo->branchList();
+        } else if (a.size() == 3 && a[2] != "-d") {
+            repo->createBranch(a[2]);
+        } else if (a.size() == 4 && a[2] == "-d") {
+            repo->deleteBranch(a[3]);
+        } else {
+            throw std::runtime_error("Usage: git branch [-d] [<BRANCH_NAME>]");
+        }
+    } else if (cmd == "checkout") {
+        if (a.size() != 3) {
+            throw std::runtime_error("Usage: git checkout <BRANCH_NAME>");
+        }
+        repo->checkoutBranch(a[2]);
+    } else {
+        throw std::runtime_error("Unknown git command: " + cmd);
+    }
 }
 void Shell::execute(const std::string& line) {
     std::vector<std::string> a = tokenize(line);

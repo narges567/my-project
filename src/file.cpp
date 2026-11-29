@@ -18,3 +18,6 @@ void File::overwrite(const std::string& text) {
 void File::append(const std::string& text) {
     lines.push_back(text);
 }
+void File::setLines(const std::vector<std::string>& newLines) {
+    lines = newLines;
+}

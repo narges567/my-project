@@ -252,3 +252,51 @@ void Repository::deleteBranch(const std::string& name){
     }
     branches.erase(name);
 }
+void Repository::applySnapshot(Directory* dir, const Snapshot& snap) {
+    // 1. پاک کردن همهٔ فایل‌های فعلی workspace
+    std::vector<std::string> toRemove;
+    for (const auto& name : dir->list()) {
+        if (dir->getFile(name) != nullptr) {
+            toRemove.push_back(name);
+        }
+    }
+    for (const auto& name : toRemove) {
+        dir->removeFile(name);
+    }
+
+    // 2. ساخت فایل‌ها از snapshot
+    for (const auto& pair : snap) {
+        std::string rel = pair.first;
+        Directory* cur = rootDir;
+
+        // پیمایش مسیر
+        size_t pos = 0;
+        while (true) {
+            size_t next = rel.find('/', pos);
+            if (next == std::string::npos) break;
+            std::string part = rel.substr(pos, next - pos);
+            if (part.empty()) { pos = next + 1; continue; }
+            if (!cur->hasSubdir(part)) cur->createSubdir(part);
+            cur = cur->getSubdir(part);
+            pos = next + 1;
+        }
+
+        // نام فایل
+        std::string fileName = rel.substr(pos);
+        if (fileName.empty()) continue;
+
+        File* f = cur->hasFile(fileName) ? cur->getFile(fileName) : cur->createFile(fileName);
+        f->setLines(pair.second);
+    }
+}
+void Repository::checkoutBranch(const std::string& name) {
+    if (branches.count(name) == 0) {
+        throw std::runtime_error("Branch '" + name + "' not found");
+    }
+    if (name == currentBranch) {
+        throw std::runtime_error("Already on '" + name + "'");
+    }
+    currentBranch = name;
+    headCommit = branches[name];
+    applySnapshot(rootDir, lastCommitSnapshot());
+}
