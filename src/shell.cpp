@@ -99,25 +99,25 @@ void Shell::executeGit(const std::vector<std::string>& a) {
     } else if (cmd == "branch") {
       if (a.size() == 2) {
         std::cout<<repo->branchList();
-      } else if(a.size()==3){
+      } else if(a.size()==3 && a[2] !="-d"){
         repo->createBranch(a[2]);
-      }else{
-
-        throw std::runtime_error("Usage: git branch [<BRANCH_NAME>]");
-    }
-    ;
-
-    } else {
-        throw std::runtime_error("Unstd::cout << repo->branchList()known git command: "+ cmd);
-    }
-
+      }else if (a.size() ==4 && a[2] == "-d") {
+        repo->deleteBranch(a[3]);
+      } else{
+        throw std::runtime_error("Usage: git branch [-d] [<BRANCH_NAME>]");
+      }
+    
+}else {
+    throw std::runtime_error("Unknown git command: " + cmd);
 }
-
+}
 void Shell::execute(const std::string& line) {
     std::vector<std::string> a = tokenize(line);
     if (a.empty()) {
         return;
     }
+
+
     const std::string& cmd = a[0];
 
     if (cmd == "echo") {

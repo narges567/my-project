@@ -34,6 +34,7 @@ public:
     int getCommitCount() const;
     std::string branchList() const;
     void createBranch(const std::string& name);
+    void deleteBranch(const std::string& name);
 
     void add(const std::string& fileName, Directory* currentDir);
     void addAll(Directory* currentDir);

@@ -241,3 +241,14 @@ void Repository::createBranch(const std::string&name) {
 if(digits) throw std::runtime_error("Invalid branch name");
 branches[name] = headCommit;
 }
+void Repository::deleteBranch(const std::string& name){
+    if(branches.count(name) == 0){
+        throw std::runtime_error("Branch '" + name + "' not found");
+
+    }
+    if (name == currentBranch){
+        throw std::runtime_error("Cannot delete branch '" + name + "' (currently on it)");
+
+    }
+    branches.erase(name);
+}
