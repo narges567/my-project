@@ -121,6 +121,14 @@ void Shell::executeGit(const std::vector<std::string>& a) {
     } else {
         repo->checkoutBranch(target);
     }
+    } else if (cmd == "diff") {
+    if (a.size() == 2) {
+        std::cout << repo->diffAll();
+    } else if (a.size() == 3) {
+        std::cout << repo->diffFile(a[2], fs.getCurrent());
+    } else {
+        throw std::runtime_error("Usage: git diff [<FILE_NAME>]");
+    }
     } else {
         throw std::runtime_error("Unknown git command: " + cmd);
     }

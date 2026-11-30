@@ -22,6 +22,9 @@ private:
     void collectFiles(Directory* dir, Snapshot& out) const;
     const Snapshot& lastCommitSnapshot() const;
     void applySnapshot(Directory* dir, const Snapshot& snap);
+    void appendFileDiff(std::string& out, const std::string& path,
+                    const std::vector<std::string>& oldLines,
+                    const std::vector<std::string>& newLines) const;
 
     std::string currentTime() const;
 
@@ -38,6 +41,8 @@ public:
     void deleteBranch(const std::string& name);
     void checkoutBranch(const std::string& name);
     void checkoutCommit(int id);
+    std::string diffAll() const;
+std::string diffFile(const std::string& fileName, Directory* currentDir) const;
 
     void add(const std::string& fileName, Directory* currentDir);
     void addAll(Directory* currentDir);

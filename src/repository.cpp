@@ -4,6 +4,7 @@
 #include <cctype>
 #include <set>
 #include <functional>
+#include <algorithm>
 
 Repository::Repository(Directory* rootDir)
     : rootDir(rootDir), currentBranch("main"), headCommit(0) {
@@ -319,4 +320,68 @@ void Repository::checkoutCommit(int id) {
     currentBranch = "";
     headCommit = id;
     applySnapshot(rootDir, lastCommitSnapshot());
+}
+void Repository::appendFileDiff(std::string& out, const std::string& path,
+                                 const std::vector<std::string>& oldLines,
+                                 const std::vector<std::string>& newLines) const {
+    out += "diff --git a/" + path + " b/" + path + "\n";
+    out += "--- a/" + path + "\n";
+    out += "+++ b/" + path + "\n";
+
+    int n = static_cast<int>(oldLines.size());
+    int m = static_cast<int>(newLines.size());
+    std::vector<std::vector<int>> dp(n + 1, std::vector<int>(m + 1, 0));
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            if (oldLines[i-1] == newLines[j-1]) dp[i][j] = dp[i-1][j-1] + 1;
+            else dp[i][j] = std::max(dp[i-1][j], dp[i][j-1]);
+
+    std::vector<std::string> lines;
+    int i = n, j = m;
+    while (i > 0 && j > 0) {
+        if (oldLines[i-1] == newLines[j-1]) { lines.push_back(" " + oldLines[i-1]); i--; j--; }
+        else if (dp[i-1][j] >= dp[i][j-1]) { lines.push_back("-" + oldLines[i-1]); i--; }
+        else { lines.push_back("+" + newLines[j-1]); j--; }
+    }
+    while (i > 0) { lines.push_back("-" + oldLines[i-1]); i--; }
+    while (j > 0) { lines.push_back("+" + newLines[j-1]); j--; }
+    std::reverse(lines.begin(), lines.end());
+    for (const auto& l : lines) out += l + "\n";
+}
+
+std::string Repository::diffAll() const {
+    Snapshot working;
+    collectFiles(rootDir, working);
+    std::string out;
+    std::set<std::string> allPaths;
+    for (const auto& p : staging) allPaths.insert(p.first);
+    for (const auto& p : working) allPaths.insert(p.first);
+    for (const auto& path : allPaths) {
+        std::vector<std::string> oldLines, newLines;
+        auto it1 = staging.find(path);
+        auto it2 = working.find(path);
+        if (it1 != staging.end()) oldLines = it1->second;
+        if (it2 != working.end()) newLines = it2->second;
+        if (oldLines == newLines) continue;
+        appendFileDiff(out, path, oldLines, newLines);
+    }
+    return out;
+}
+
+std::string Repository::diffFile(const std::string& fileName, Directory* currentDir) const {
+    std::string path = relativePath(currentDir, fileName);
+    Snapshot working;
+    collectFiles(rootDir, working);
+    std::vector<std::string> oldLines, newLines;
+    auto it1 = staging.find(path);
+    auto it2 = working.find(path);
+    if (it1 == staging.end() && it2 == working.end()) {
+        throw std::runtime_error("File '" + fileName + "' not found");
+    }
+    if (it1 != staging.end()) oldLines = it1->second;
+    if (it2 != working.end()) newLines = it2->second;
+    if (oldLines == newLines) return "";
+    std::string out;
+    appendFileDiff(out, path, oldLines, newLines);
+    return out;
 }
