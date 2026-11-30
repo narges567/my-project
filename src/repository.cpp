@@ -107,6 +107,7 @@ void Repository::add(const std::string& fileName, Directory* currentDir) {
     } else {
         throw std::runtime_error("pathspec '" + fileName + "' did not match any files");
     }
+    conflictedFiles.erase(path);
 }
 
 void Repository::addAll(Directory* currentDir) {
@@ -116,8 +117,9 @@ void Repository::addAll(Directory* currentDir) {
     std::string prefix = relativePath(currentDir, "");
 
     for (const auto& pair : working) {
-        staging[pair.first] = pair.second;
-    }
+    staging[pair.first] = pair.second;
+    conflictedFiles.erase(pair.first);
+}
     std::vector<std::string> toErase;
     for (const auto& pair : staging) {
         bool inScope = prefix.empty() || pair.first.rfind(prefix, 0) == 0;
@@ -126,8 +128,9 @@ void Repository::addAll(Directory* currentDir) {
         }
     }
     for (const auto& p : toErase) {
-        staging.erase(p);
-    }
+    staging.erase(p);
+    conflictedFiles.erase(p);
+}
 }
 
 void Repository::reset(const std::string& fileName, Directory* currentDir) {
@@ -157,7 +160,23 @@ std::string Repository::commit(const std::string& message, const User& user) {
     if (isDetached()) {
         throw std::runtime_error("Cannot commit in detached HEAD state");
     }
-
+if (mergeInProgress) {
+    if (!conflictedFiles.empty()) {
+        throw std::runtime_error("Committing is not possible because you have unmerged files.");
+    }
+    int newId = static_cast<int>(commits.size()) + 1;
+    std::vector<int> parents;
+    parents.push_back(headCommit);
+    parents.push_back(mergeTarget);
+    commits.push_back(std::make_unique<Commit>(
+        newId, parents, message, user.getName(), user.getEmail(),
+        currentTime(), staging));
+    headCommit = newId;
+    branches[currentBranch] = newId;
+    mergeInProgress = false;
+    mergeTarget = 0;
+    return "[" + currentBranch + " " + std::to_string(newId) + "] " + message;
+}
     const Snapshot& last = lastCommitSnapshot();
     if (staging == last) {
         Snapshot working;
@@ -190,12 +209,29 @@ std::string Repository::status() const {
         out += "On branch " + currentBranch + "\n";
     }
 
+    if (mergeInProgress) {
+        if (!conflictedFiles.empty()) {
+            out += "You have unmerged paths.\n";
+        } else {
+            out += "All conflicts fixed but you are still merging.\n";
+        }
+    }
+
     const Snapshot& last = lastCommitSnapshot();
     Snapshot working;
     collectFiles(rootDir, working);
 
+    std::string unmerged;
+    if (!conflictedFiles.empty()) {
+        unmerged = "Unmerged paths:\n";
+        for (const auto& f : conflictedFiles) {
+            unmerged += "    both modified:   " + f + "\n";
+        }
+    }
+
     std::string staged;
     for (const auto& pair : staging) {
+        if (conflictedFiles.count(pair.first)) continue;
         auto it = last.find(pair.first);
         if (it == last.end()) {
             staged += "    new file: " + pair.first + "\n";
@@ -204,6 +240,7 @@ std::string Repository::status() const {
         }
     }
     for (const auto& pair : last) {
+        if (conflictedFiles.count(pair.first)) continue;
         if (staging.count(pair.first) == 0) {
             staged += "    deleted: " + pair.first + "\n";
         }
@@ -211,6 +248,7 @@ std::string Repository::status() const {
 
     std::string modified;
     for (const auto& pair : staging) {
+        if (conflictedFiles.count(pair.first)) continue;
         auto it = working.find(pair.first);
         if (it == working.end()) {
             modified += "    deleted: " + pair.first + "\n";
@@ -219,17 +257,21 @@ std::string Repository::status() const {
         }
     }
 
-    // بخش ۴: Untracked files
     std::string untracked;
     for (const auto& pair : working) {
+        if (conflictedFiles.count(pair.first)) continue;
         if (staging.count(pair.first) == 0) {
             untracked += "    " + pair.first + "\n";
         }
     }
 
-    if (staged.empty() && modified.empty() && untracked.empty()) {
+    bool any = !unmerged.empty() || !staged.empty() || !modified.empty() || !untracked.empty();
+    if (!any) {
         out += "nothing to commit, working tree clean\n";
         return out;
+    }
+    if (!unmerged.empty()) {
+        out += "\n" + unmerged;
     }
     if (!staged.empty()) {
         out += "Staged changes:\n" + staged;
@@ -242,7 +284,6 @@ std::string Repository::status() const {
     }
     return out;
 }
-
 std::string Repository::log() const {
     if (headCommit == 0) {
         throw std::runtime_error("No commits yet");
@@ -451,6 +492,9 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
     if (isDetached()) {
         throw std::runtime_error("Cannot merge in detached HEAD state");
     }
+    if (mergeInProgress) {
+        throw std::runtime_error("Merge already in progress");
+    }
     if (branches.count(branchName) == 0) {
         throw std::runtime_error("Branch '" + branchName + "' not found");
     }
@@ -463,12 +507,10 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
         throw std::runtime_error("Cannot merge: no commits yet");
     }
 
-    // Already up to date
     if (isAncestor(target, headCommit)) {
         return "Already up to date.";
     }
 
-    // Fast-forward
     if (isAncestor(headCommit, target)) {
         headCommit = target;
         branches[currentBranch] = target;
@@ -477,7 +519,6 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
         return "Fast-forward";
     }
 
-    // سه‌طرفه
     int base = findMergeBase(headCommit, target);
     Snapshot baseSnap;
     if (base != 0) baseSnap = commits[base - 1]->getSnapshot();
@@ -508,9 +549,8 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
             if (!oHas && tHas) { merged[path] = t; continue; }
             if (o == t) { merged[path] = o; continue; }
             bool fc = false;
-            auto lines = mergeFileLines({}, o, t, branchName, fc);
+            merged[path] = mergeFileLines({}, o, t, branchName, fc);
             if (fc) hasConflict = true;
-            merged[path] = lines;
             continue;
         }
 
@@ -532,20 +572,29 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
         if (t == b) { merged[path] = o; continue; }
 
         bool fc = false;
-        auto lines = mergeFileLines(b, o, t, branchName, fc);
+        merged[path] = mergeFileLines(b, o, t, branchName, fc);
         if (fc) hasConflict = true;
-        merged[path] = lines;
     }
 
     if (hasConflict) {
+        mergeInProgress = true;
+        mergeTarget = target;
+        conflictedFiles.clear();
+        for (const auto& pair : merged) {
+            for (const auto& line : pair.second) {
+                if (line.find("<<<<<<<") == 0) {
+                    conflictedFiles.insert(pair.first);
+                    break;
+                }
+            }
+        }
         applySnapshot(rootDir, merged);
-        throw std::runtime_error("Merge conflict detected. Conflict resolution will be added in the next step.");
+        staging = merged;
+        return "Automatic merge failed; fix conflicts and then commit the result.";
     }
 
     int newId = static_cast<int>(commits.size()) + 1;
-    std::vector<int> parents;
-    parents.push_back(headCommit);
-    parents.push_back(target);
+    std::vector<int> parents = {headCommit, target};
     std::string msg = "Merge branch '" + branchName + "' into " + currentBranch;
     commits.push_back(std::make_unique<Commit>(
         newId, parents, msg, user.getName(), user.getEmail(),
@@ -554,7 +603,6 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
     branches[currentBranch] = newId;
     applySnapshot(rootDir, merged);
     staging = merged;
-
     return "Merge made by the 'recursive' strategy.";
 }
 
@@ -585,4 +633,7 @@ int Repository::findMergeBase(int a, int b) const {
         if (ancB.count(x) && x > best) best = x;
     }
     return best;
+}
+bool Repository::isMerging() const {
+    return mergeInProgress;
 }
