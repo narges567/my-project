@@ -23,6 +23,7 @@ private:
     const Snapshot& lastCommitSnapshot() const;
     void applySnapshot(Directory* dir, const Snapshot& snap);
     bool isAncestor(int ancestor, int descendant) const;
+    int findMergeBase(int a,int b) const;
     void appendFileDiff(std::string& out, const std::string& path,
                     const std::vector<std::string>& oldLines,
                     const std::vector<std::string>& newLines) const;
@@ -44,7 +45,7 @@ public:
     void checkoutCommit(int id);
     std::string diffAll() const;
 std::string diffFile(const std::string& fileName, Directory* currentDir) const;
-std::string merge(const std::string& branchName);
+std::string merge(const std::string& branchName, const User& user);
 
     void add(const std::string& fileName, Directory* currentDir);
     void addAll(Directory* currentDir);

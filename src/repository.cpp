@@ -6,6 +6,48 @@
 #include <functional>
 #include <algorithm>
 
+static std::vector<std::string> mergeFileLines(
+    const std::vector<std::string>& base,
+    const std::vector<std::string>& ours,
+    const std::vector<std::string>& theirs,
+    const std::string& branchName,
+    bool& hasConflict) {
+    hasConflict = false;
+    if (ours == theirs) return ours;
+    if (ours == base) return theirs;
+    if (theirs == base) return ours;
+
+    if (ours.size() == base.size() && theirs.size() == base.size()) {
+        std::vector<std::string> result;
+        for (size_t i = 0; i < base.size(); i++) {
+            if (ours[i] == theirs[i]) {
+                result.push_back(ours[i]);
+            } else if (ours[i] == base[i]) {
+                result.push_back(theirs[i]);
+            } else if (theirs[i] == base[i]) {
+                result.push_back(ours[i]);
+            } else {
+                result.push_back("<<<<<<< HEAD");
+                result.push_back(ours[i]);
+                result.push_back("=======");
+                result.push_back(theirs[i]);
+                result.push_back(">>>>>>> " + branchName);
+                hasConflict = true;
+            }
+        }
+        return result;
+    }
+
+    hasConflict = true;
+    std::vector<std::string> result;
+    result.push_back("<<<<<<< HEAD");
+    for (const auto& l : ours) result.push_back(l);
+    result.push_back("=======");
+    for (const auto& l : theirs) result.push_back(l);
+    result.push_back(">>>>>>> " + branchName);
+    return result;
+}
+
 Repository::Repository(Directory* rootDir)
     : rootDir(rootDir), currentBranch("main"), headCommit(0) {
     branches["main"] = 0;
@@ -312,6 +354,7 @@ void Repository::checkoutBranch(const std::string& name) {
     currentBranch = name;
     headCommit = branches[name];
     applySnapshot(rootDir, lastCommitSnapshot());
+staging = lastCommitSnapshot();
 }
 void Repository::checkoutCommit(int id) {
     if (id < 1 || id > static_cast<int>(commits.size())) {
@@ -320,6 +363,7 @@ void Repository::checkoutCommit(int id) {
     currentBranch = "";
     headCommit = id;
     applySnapshot(rootDir, lastCommitSnapshot());
+staging = lastCommitSnapshot();
 }
 void Repository::appendFileDiff(std::string& out, const std::string& path,
                                  const std::vector<std::string>& oldLines,
@@ -403,7 +447,7 @@ bool Repository::isAncestor(int ancestor, int descendant) const {
     return false;
 }
 
-std::string Repository::merge(const std::string& branchName) {
+std::string Repository::merge(const std::string& branchName, const User& user) {
     if (isDetached()) {
         throw std::runtime_error("Cannot merge in detached HEAD state");
     }
@@ -419,19 +463,126 @@ std::string Repository::merge(const std::string& branchName) {
         throw std::runtime_error("Cannot merge: no commits yet");
     }
 
-    // Already up to date: همهٔ کامیت‌های مقصد توی HEAD هستن
+    // Already up to date
     if (isAncestor(target, headCommit)) {
         return "Already up to date.";
     }
 
-    // Fast-forward: HEAD جدّ مقصد هست
+    // Fast-forward
     if (isAncestor(headCommit, target)) {
         headCommit = target;
         branches[currentBranch] = target;
         applySnapshot(rootDir, lastCommitSnapshot());
+        staging = lastCommitSnapshot();
         return "Fast-forward";
     }
 
-    // سه‌طرفه (قدم ۹)
-    throw std::runtime_error("Three-way merge not implemented yet");
+    // سه‌طرفه
+    int base = findMergeBase(headCommit, target);
+    Snapshot baseSnap;
+    if (base != 0) baseSnap = commits[base - 1]->getSnapshot();
+    const Snapshot& oursSnap = commits[headCommit - 1]->getSnapshot();
+    const Snapshot& theirsSnap = commits[target - 1]->getSnapshot();
+
+    std::set<std::string> allPaths;
+    for (const auto& p : baseSnap) allPaths.insert(p.first);
+    for (const auto& p : oursSnap) allPaths.insert(p.first);
+    for (const auto& p : theirsSnap) allPaths.insert(p.first);
+
+    Snapshot merged;
+    bool hasConflict = false;
+
+    for (const auto& path : allPaths) {
+        bool bHas = baseSnap.count(path) > 0;
+        bool oHas = oursSnap.count(path) > 0;
+        bool tHas = theirsSnap.count(path) > 0;
+        std::vector<std::string> b, o, t;
+        if (bHas) b = baseSnap.at(path);
+        if (oHas) o = oursSnap.at(path);
+        if (tHas) t = theirsSnap.at(path);
+
+        if (!oHas && !tHas) continue;
+
+        if (!bHas) {
+            if (oHas && !tHas) { merged[path] = o; continue; }
+            if (!oHas && tHas) { merged[path] = t; continue; }
+            if (o == t) { merged[path] = o; continue; }
+            bool fc = false;
+            auto lines = mergeFileLines({}, o, t, branchName, fc);
+            if (fc) hasConflict = true;
+            merged[path] = lines;
+            continue;
+        }
+
+        if (!oHas) {
+            if (t == b) continue;
+            hasConflict = true;
+            merged[path] = t;
+            continue;
+        }
+        if (!tHas) {
+            if (o == b) continue;
+            hasConflict = true;
+            merged[path] = o;
+            continue;
+        }
+
+        if (o == t) { merged[path] = o; continue; }
+        if (o == b) { merged[path] = t; continue; }
+        if (t == b) { merged[path] = o; continue; }
+
+        bool fc = false;
+        auto lines = mergeFileLines(b, o, t, branchName, fc);
+        if (fc) hasConflict = true;
+        merged[path] = lines;
+    }
+
+    if (hasConflict) {
+        applySnapshot(rootDir, merged);
+        throw std::runtime_error("Merge conflict detected. Conflict resolution will be added in the next step.");
+    }
+
+    int newId = static_cast<int>(commits.size()) + 1;
+    std::vector<int> parents;
+    parents.push_back(headCommit);
+    parents.push_back(target);
+    std::string msg = "Merge branch '" + branchName + "' into " + currentBranch;
+    commits.push_back(std::make_unique<Commit>(
+        newId, parents, msg, user.getName(), user.getEmail(),
+        currentTime(), merged));
+    headCommit = newId;
+    branches[currentBranch] = newId;
+    applySnapshot(rootDir, merged);
+    staging = merged;
+
+    return "Merge made by the 'recursive' strategy.";
+}
+
+
+int Repository::findMergeBase(int a, int b) const {
+    std::set<int> ancA;
+    std::vector<int> stack;
+    stack.push_back(a);
+    while (!stack.empty()) {
+        int x = stack.back(); stack.pop_back();
+        if (x == 0 || ancA.count(x)) continue;
+        ancA.insert(x);
+        for (int p : commits[x-1]->getParents()) stack.push_back(p);
+    }
+
+    std::set<int> ancB;
+    stack.clear();
+    stack.push_back(b);
+    while (!stack.empty()) {
+        int x = stack.back(); stack.pop_back();
+        if (x == 0 || ancB.count(x)) continue;
+        ancB.insert(x);
+        for (int p : commits[x-1]->getParents()) stack.push_back(p);
+    }
+
+    int best = 0;
+    for (int x : ancA) {
+        if (ancB.count(x) && x > best) best = x;
+    }
+    return best;
 }

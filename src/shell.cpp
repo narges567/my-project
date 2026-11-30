@@ -133,7 +133,7 @@ void Shell::executeGit(const std::vector<std::string>& a) {
     if (a.size() != 3) {
         throw std::runtime_error("Usage: git merge <BRANCH_NAME>");
     }
-    std::cout << repo->merge(a[2]) << std::endl;
+    std::cout << repo->merge(a[2], user) << std::endl;
     } else {
         throw std::runtime_error("Unknown git command: " + cmd);
     }
