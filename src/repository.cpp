@@ -385,3 +385,53 @@ std::string Repository::diffFile(const std::string& fileName, Directory* current
     appendFileDiff(out, path, oldLines, newLines);
     return out;
 }
+
+bool Repository::isAncestor(int ancestor, int descendant) const {
+    if (ancestor == 0 || descendant == 0) return false;
+    if (ancestor == descendant) return true;
+    std::set<int> visited;
+    std::vector<int> stack;
+    stack.push_back(descendant);
+    while (!stack.empty()) {
+        int id = stack.back();
+        stack.pop_back();
+        if (id == 0 || visited.count(id)) continue;
+        if (id == ancestor) return true;
+        visited.insert(id);
+        for (int p : commits[id-1]->getParents()) stack.push_back(p);
+    }
+    return false;
+}
+
+std::string Repository::merge(const std::string& branchName) {
+    if (isDetached()) {
+        throw std::runtime_error("Cannot merge in detached HEAD state");
+    }
+    if (branches.count(branchName) == 0) {
+        throw std::runtime_error("Branch '" + branchName + "' not found");
+    }
+    if (branchName == currentBranch) {
+        throw std::runtime_error("Cannot merge branch into itself");
+    }
+
+    int target = branches[branchName];
+    if (headCommit == 0 || target == 0) {
+        throw std::runtime_error("Cannot merge: no commits yet");
+    }
+
+    // Already up to date: همهٔ کامیت‌های مقصد توی HEAD هستن
+    if (isAncestor(target, headCommit)) {
+        return "Already up to date.";
+    }
+
+    // Fast-forward: HEAD جدّ مقصد هست
+    if (isAncestor(headCommit, target)) {
+        headCommit = target;
+        branches[currentBranch] = target;
+        applySnapshot(rootDir, lastCommitSnapshot());
+        return "Fast-forward";
+    }
+
+    // سه‌طرفه (قدم ۹)
+    throw std::runtime_error("Three-way merge not implemented yet");
+}
