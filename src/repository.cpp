@@ -2,6 +2,8 @@
 #include <stdexcept>
 #include <ctime>
 #include <cctype>
+#include <set>
+#include <functional>
 
 Repository::Repository(Directory* rootDir)
     : rootDir(rootDir), currentBranch("main"), headCommit(0) {
@@ -202,20 +204,30 @@ std::string Repository::log() const {
     if (headCommit == 0) {
         throw std::runtime_error("No commits yet");
     }
-    std::string out;
-    int id = headCommit;
-    bool first = true;
-    while (id != 0) {
-        const Commit& c = *commits[id - 1];
-        if (!first) {
-            out += "\n";
+
+    std::set<int, std::greater<int>> visited;
+    std::vector<int> stack;
+    stack.push_back(headCommit);
+    while (!stack.empty()) {
+        int id = stack.back();
+        stack.pop_back();
+        if (id == 0 || visited.count(id)) continue;
+        visited.insert(id);
+        for (int p : commits[id - 1]->getParents()) {
+            stack.push_back(p);
         }
+    }
+
+    std::string out;
+    bool first = true;
+    for (int id : visited) {
+        const Commit& c = *commits[id - 1];
+        if (!first) out += "\n";
         first = false;
         out += "commit " + std::to_string(c.getId()) + "\n";
         out += "Author: " + c.getAuthorName() + " <" + c.getAuthorEmail() + ">\n";
         out += "Date: " + c.getTimestamp() + "\n";
         out += "    " + c.getMessage() + "\n";
-        id = c.getParents().empty() ? 0 : c.getParents()[0];
     }
     return out;
 }
