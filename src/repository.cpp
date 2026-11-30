@@ -300,3 +300,11 @@ void Repository::checkoutBranch(const std::string& name) {
     headCommit = branches[name];
     applySnapshot(rootDir, lastCommitSnapshot());
 }
+void Repository::checkoutCommit(int id) {
+    if (id < 1 || id > static_cast<int>(commits.size())) {
+        throw std::runtime_error("Commit " + std::to_string(id) + " not found");
+    }
+    currentBranch = "";
+    headCommit = id;
+    applySnapshot(rootDir, lastCommitSnapshot());
+}

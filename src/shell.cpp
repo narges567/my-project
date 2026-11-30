@@ -108,10 +108,19 @@ void Shell::executeGit(const std::vector<std::string>& a) {
             throw std::runtime_error("Usage: git branch [-d] [<BRANCH_NAME>]");
         }
     } else if (cmd == "checkout") {
-        if (a.size() != 3) {
-            throw std::runtime_error("Usage: git checkout <BRANCH_NAME>");
-        }
-        repo->checkoutBranch(a[2]);
+    if (a.size() != 3) {
+        throw std::runtime_error("Usage: git checkout <BRANCH_OR_COMMIT>");
+    }
+    const std::string& target = a[2];
+    bool allDigits = !target.empty();
+    for (char c : target) {
+        if (c < '0' || c > '9') { allDigits = false; break; }
+    }
+    if (allDigits) {
+        repo->checkoutCommit(std::stoi(target));
+    } else {
+        repo->checkoutBranch(target);
+    }
     } else {
         throw std::runtime_error("Unknown git command: " + cmd);
     }

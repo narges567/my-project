@@ -37,6 +37,7 @@ public:
     void createBranch(const std::string& name);
     void deleteBranch(const std::string& name);
     void checkoutBranch(const std::string& name);
+    void checkoutCommit(int id);
 
     void add(const std::string& fileName, Directory* currentDir);
     void addAll(Directory* currentDir);
