@@ -14,5 +14,6 @@ public:
     const std::vector<std::string>& getLines() const;
 
     void overwrite(const std::string& text);
+    void setLines(const std::vector<std::string>& newLines);
     void append(const std::string& text);
 };

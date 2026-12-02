@@ -54,6 +54,7 @@ void Shell::executeGit(const std::vector<std::string>& a) {
             user.setName(a[3]);
         } else if (a[2] == "user.email") {
             user.setEmail(a[3]);
+            
         } else {
             throw std::runtime_error("Unknown config key: " + a[2]);
         }
@@ -96,16 +97,54 @@ void Shell::executeGit(const std::vector<std::string>& a) {
         std::cout << repo->status();
     } else if (cmd == "log") {
         std::cout << repo->log();
+    } else if (cmd == "branch") {
+        if (a.size() == 2) {
+            std::cout << repo->branchList();
+        } else if (a.size() == 3 && a[2] != "-d") {
+            repo->createBranch(a[2]);
+        } else if (a.size() == 4 && a[2] == "-d") {
+            repo->deleteBranch(a[3]);
+        } else {
+            throw std::runtime_error("Usage: git branch [-d] [<BRANCH_NAME>]");
+        }
+    } else if (cmd == "checkout") {
+    if (a.size() != 3) {
+        throw std::runtime_error("Usage: git checkout <BRANCH_OR_COMMIT>");
+    }
+    const std::string& target = a[2];
+    bool allDigits = !target.empty();
+    for (char c : target) {
+        if (c < '0' || c > '9') { allDigits = false; break; }
+    }
+    if (allDigits) {
+        repo->checkoutCommit(std::stoi(target));
+    } else {
+        repo->checkoutBranch(target);
+    }
+    } else if (cmd == "diff") {
+    if (a.size() == 2) {
+        std::cout << repo->diffAll();
+    } else if (a.size() == 3) {
+        std::cout << repo->diffFile(a[2], fs.getCurrent());
+    } else {
+        throw std::runtime_error("Usage: git diff [<FILE_NAME>]");
+    }
+    } else if (cmd == "merge") {
+    if (a.size() != 3) {
+        throw std::runtime_error("Usage: git merge <BRANCH_NAME>");
+    }
+    std::cout << repo->merge(a[2], user) << std::endl;
     } else {
         throw std::runtime_error("Unknown git command: " + cmd);
     }
 }
-
 void Shell::execute(const std::string& line) {
     std::vector<std::string> a = tokenize(line);
     if (a.empty()) {
         return;
     }
+
+
     const std::string& cmd = a[0];
 
     if (cmd == "echo") {
