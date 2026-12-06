@@ -12,17 +12,19 @@
 
 class Repository {
 private:
-    Directory* rootDir;                
+    Directory* rootDir;
     std::vector<std::unique_ptr<Commit>> commits;
-    std::map<std::string, int> branches; 
-    std::string currentBranch;          
-    int headCommit;                    
+    std::map<std::string, int> branches;
+    std::string currentBranch;
+    int headCommit;
     Snapshot staging;
 
     std::string relativePath(Directory* dir, const std::string& fileName) const;
     void collectFiles(Directory* dir, Snapshot& out) const;
     const Snapshot& lastCommitSnapshot() const;
     void applySnapshot(Directory* dir, const Snapshot& snap);
+    bool hasUncommittedChanges() const;
+    void checkUntrackedCollision(const Snapshot& target) const;
     bool isAncestor(int ancestor, int descendant) const;
     int findMergeBase(int a,int b) const;
     bool mergeInProgress = false;

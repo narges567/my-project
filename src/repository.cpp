@@ -17,34 +17,35 @@ static std::vector<std::string> mergeFileLines(
     if (ours == base) return theirs;
     if (theirs == base) return ours;
 
-    if (ours.size() == base.size() && theirs.size() == base.size()) {
-        std::vector<std::string> result;
-        for (size_t i = 0; i < base.size(); i++) {
-            if (ours[i] == theirs[i]) {
-                result.push_back(ours[i]);
-            } else if (ours[i] == base[i]) {
-                result.push_back(theirs[i]);
-            } else if (theirs[i] == base[i]) {
-                result.push_back(ours[i]);
-            } else {
-                result.push_back("<<<<<<< HEAD");
-                result.push_back(ours[i]);
-                result.push_back("=======");
-                result.push_back(theirs[i]);
-                result.push_back(">>>>>>> " + branchName);
-                hasConflict = true;
-            }
-        }
-        return result;
-    }
+    auto same = [](bool h1, const std::string& s1, bool h2, const std::string& s2) {
+        return h1 == h2 && (!h1 || s1 == s2);
+    };
 
-    hasConflict = true;
+    size_t n = std::max(base.size(), std::max(ours.size(), theirs.size()));
     std::vector<std::string> result;
-    result.push_back("<<<<<<< HEAD");
-    for (const auto& l : ours) result.push_back(l);
-    result.push_back("=======");
-    for (const auto& l : theirs) result.push_back(l);
-    result.push_back(">>>>>>> " + branchName);
+    for (size_t i = 0; i < n; i++) {
+        bool hb = i < base.size();
+        bool ho = i < ours.size();
+        bool ht = i < theirs.size();
+        std::string b = hb ? base[i] : "";
+        std::string o = ho ? ours[i] : "";
+        std::string t = ht ? theirs[i] : "";
+
+        if (same(ho, o, ht, t)) {
+            if (ho) result.push_back(o);
+        } else if (same(ho, o, hb, b)) {
+            if (ht) result.push_back(t);
+        } else if (same(ht, t, hb, b)) {
+            if (ho) result.push_back(o);
+        } else {
+            result.push_back("<<<<<<< HEAD");
+            result.push_back(o);
+            result.push_back("=======");
+            result.push_back(t);
+            result.push_back(">>>>>>> " + branchName);
+            hasConflict = true;
+        }
+    }
     return result;
 }
 
@@ -103,7 +104,7 @@ void Repository::add(const std::string& fileName, Directory* currentDir) {
     if (f != nullptr) {
         staging[path] = f->getLines();
     } else if (staging.count(path) > 0) {
-        staging.erase(path);  
+        staging.erase(path);
     } else {
         throw std::runtime_error("pathspec '" + fileName + "' did not match any files");
     }
@@ -143,7 +144,6 @@ void Repository::reset(const std::string& fileName, Directory* currentDir) {
         staging.erase(path);
     }
 
-    
 }
 
 std::string Repository::currentTime() const {
@@ -348,24 +348,61 @@ void Repository::deleteBranch(const std::string& name){
     }
     branches.erase(name);
 }
-void Repository::applySnapshot(Directory* dir, const Snapshot& snap) {
-    // 1. پاک کردن همهٔ فایل‌های فعلی workspace
-    std::vector<std::string> toRemove;
-    for (const auto& name : dir->list()) {
-        if (dir->getFile(name) != nullptr) {
-            toRemove.push_back(name);
+bool Repository::hasUncommittedChanges() const {
+    if (staging != lastCommitSnapshot()) {
+        return true;
+    }
+    Snapshot working;
+    collectFiles(rootDir, working);
+    for (const auto& pair : staging) {
+        auto it = working.find(pair.first);
+        if (it == working.end() || it->second != pair.second) {
+            return true;
         }
     }
-    for (const auto& name : toRemove) {
-        dir->removeFile(name);
+    return false;
+}
+
+void Repository::checkUntrackedCollision(const Snapshot& target) const {
+    Snapshot working;
+    collectFiles(rootDir, working);
+    for (const auto& pair : target) {
+        if (working.count(pair.first) > 0 && staging.count(pair.first) == 0) {
+            throw std::runtime_error("Untracked file '" + pair.first +
+                                     "' would be overwritten. Move or remove it first");
+        }
+    }
+}
+
+void Repository::applySnapshot(Directory* dir, const Snapshot& snap) {
+    (void)dir;
+
+    for (const auto& pair : staging) {
+        if (snap.count(pair.first) > 0) continue;
+        const std::string& rel = pair.first;
+        Directory* cur = rootDir;
+        size_t pos = 0;
+        bool ok = true;
+        while (true) {
+            size_t next = rel.find('/', pos);
+            if (next == std::string::npos) break;
+            std::string part = rel.substr(pos, next - pos);
+            cur = cur->getSubdir(part);
+            if (cur == nullptr) { ok = false; break; }
+            pos = next + 1;
+        }
+        if (ok) {
+            std::string fileName = rel.substr(pos);
+            if (cur->hasFile(fileName)) {
+                cur->removeFile(fileName);
+            }
+        }
     }
 
-    // 2. ساخت فایل‌ها از snapshot
     for (const auto& pair : snap) {
         std::string rel = pair.first;
         Directory* cur = rootDir;
 
-        // پیمایش مسیر
         size_t pos = 0;
         while (true) {
             size_t next = rel.find('/', pos);
@@ -377,7 +414,6 @@ void Repository::applySnapshot(Directory* dir, const Snapshot& snap) {
             pos = next + 1;
         }
 
-        // نام فایل
         std::string fileName = rel.substr(pos);
         if (fileName.empty()) continue;
 
@@ -385,6 +421,7 @@ void Repository::applySnapshot(Directory* dir, const Snapshot& snap) {
         f->setLines(pair.second);
     }
 }
+
 void Repository::checkoutBranch(const std::string& name) {
     if (branches.count(name) == 0) {
         throw std::runtime_error("Branch '" + name + "' not found");
@@ -392,46 +429,52 @@ void Repository::checkoutBranch(const std::string& name) {
     if (name == currentBranch) {
         throw std::runtime_error("Already on '" + name + "'");
     }
+    if (mergeInProgress) {
+        throw std::runtime_error("You have not concluded your merge. Commit your changes first");
+    }
+    if (hasUncommittedChanges()) {
+        throw std::runtime_error("You have uncommitted changes. Commit or discard them first");
+    }
+    static const Snapshot empty;
+    int id = branches[name];
+    Snapshot target = (id == 0) ? empty : commits[id - 1]->getSnapshot();
+    checkUntrackedCollision(target);
+    applySnapshot(rootDir, target);
     currentBranch = name;
-    headCommit = branches[name];
-    applySnapshot(rootDir, lastCommitSnapshot());
-staging = lastCommitSnapshot();
+    headCommit = id;
+    staging = target;
 }
+
 void Repository::checkoutCommit(int id) {
     if (id < 1 || id > static_cast<int>(commits.size())) {
         throw std::runtime_error("Commit " + std::to_string(id) + " not found");
     }
+    if (mergeInProgress) {
+        throw std::runtime_error("You have not concluded your merge. Commit your changes first");
+    }
+    if (hasUncommittedChanges()) {
+        throw std::runtime_error("You have uncommitted changes. Commit or discard them first");
+    }
+    Snapshot target = commits[id - 1]->getSnapshot();
+    checkUntrackedCollision(target);
+    applySnapshot(rootDir, target);
     currentBranch = "";
     headCommit = id;
-    applySnapshot(rootDir, lastCommitSnapshot());
-staging = lastCommitSnapshot();
+    staging = target;
 }
 void Repository::appendFileDiff(std::string& out, const std::string& path,
                                  const std::vector<std::string>& oldLines,
                                  const std::vector<std::string>& newLines) const {
-    out += "diff --git a/" + path + " b/" + path + "\n";
-    out += "--- a/" + path + "\n";
-    out += "+++ b/" + path + "\n";
-
-    int n = static_cast<int>(oldLines.size());
-    int m = static_cast<int>(newLines.size());
-    std::vector<std::vector<int>> dp(n + 1, std::vector<int>(m + 1, 0));
-    for (int i = 1; i <= n; i++)
-        for (int j = 1; j <= m; j++)
-            if (oldLines[i-1] == newLines[j-1]) dp[i][j] = dp[i-1][j-1] + 1;
-            else dp[i][j] = std::max(dp[i-1][j], dp[i][j-1]);
-
-    std::vector<std::string> lines;
-    int i = n, j = m;
-    while (i > 0 && j > 0) {
-        if (oldLines[i-1] == newLines[j-1]) { lines.push_back(" " + oldLines[i-1]); i--; j--; }
-        else if (dp[i-1][j] >= dp[i][j-1]) { lines.push_back("-" + oldLines[i-1]); i--; }
-        else { lines.push_back("+" + newLines[j-1]); j--; }
+    (void)path;
+    size_t n = std::max(oldLines.size(), newLines.size());
+    for (size_t i = 0; i < n; i++) {
+        bool hasOld = i < oldLines.size();
+        bool hasNew = i < newLines.size();
+        if (hasOld && hasNew && oldLines[i] == newLines[i]) continue;
+        out += "Line " + std::to_string(i + 1) + ":\n";
+        if (hasOld) out += "- " + oldLines[i] + "\n";
+        if (hasNew) out += "+ " + newLines[i] + "\n";
     }
-    while (i > 0) { lines.push_back("-" + oldLines[i-1]); i--; }
-    while (j > 0) { lines.push_back("+" + newLines[j-1]); j--; }
-    std::reverse(lines.begin(), lines.end());
-    for (const auto& l : lines) out += l + "\n";
 }
 
 std::string Repository::diffAll() const {
@@ -448,6 +491,7 @@ std::string Repository::diffAll() const {
         if (it1 != staging.end()) oldLines = it1->second;
         if (it2 != working.end()) newLines = it2->second;
         if (oldLines == newLines) continue;
+        out += "File: " + path + "\n";
         appendFileDiff(out, path, oldLines, newLines);
     }
     return out;
@@ -455,16 +499,16 @@ std::string Repository::diffAll() const {
 
 std::string Repository::diffFile(const std::string& fileName, Directory* currentDir) const {
     std::string path = relativePath(currentDir, fileName);
-    Snapshot working;
-    collectFiles(rootDir, working);
-    std::vector<std::string> oldLines, newLines;
-    auto it1 = staging.find(path);
-    auto it2 = working.find(path);
-    if (it1 == staging.end() && it2 == working.end()) {
+    File* f = currentDir->getFile(fileName);
+    auto it = staging.find(path);
+    if (f == nullptr) {
         throw std::runtime_error("File '" + fileName + "' not found");
     }
-    if (it1 != staging.end()) oldLines = it1->second;
-    if (it2 != working.end()) newLines = it2->second;
+    if (it == staging.end()) {
+        throw std::runtime_error("File '" + fileName + "' is untracked (not in staging)");
+    }
+    const std::vector<std::string>& oldLines = it->second;
+    const std::vector<std::string> newLines = f->getLines();
     if (oldLines == newLines) return "";
     std::string out;
     appendFileDiff(out, path, oldLines, newLines);
@@ -501,6 +545,9 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
     if (branchName == currentBranch) {
         throw std::runtime_error("Cannot merge branch into itself");
     }
+    if (hasUncommittedChanges()) {
+        throw std::runtime_error("You have uncommitted changes. Commit or discard them first");
+    }
 
     int target = branches[branchName];
     if (headCommit == 0 || target == 0) {
@@ -512,18 +559,20 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
     }
 
     if (isAncestor(headCommit, target)) {
+        Snapshot targetSnap = commits[target - 1]->getSnapshot();
+        checkUntrackedCollision(targetSnap);
+        applySnapshot(rootDir, targetSnap);
         headCommit = target;
         branches[currentBranch] = target;
-        applySnapshot(rootDir, lastCommitSnapshot());
-        staging = lastCommitSnapshot();
+        staging = targetSnap;
         return "Fast-forward";
     }
 
     int base = findMergeBase(headCommit, target);
     Snapshot baseSnap;
     if (base != 0) baseSnap = commits[base - 1]->getSnapshot();
-    const Snapshot& oursSnap = commits[headCommit - 1]->getSnapshot();
-    const Snapshot& theirsSnap = commits[target - 1]->getSnapshot();
+    const Snapshot oursSnap = commits[headCommit - 1]->getSnapshot();
+    const Snapshot theirsSnap = commits[target - 1]->getSnapshot();
 
     std::set<std::string> allPaths;
     for (const auto& p : baseSnap) allPaths.insert(p.first);
@@ -531,7 +580,8 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
     for (const auto& p : theirsSnap) allPaths.insert(p.first);
 
     Snapshot merged;
-    bool hasConflict = false;
+    std::set<std::string> conflicts;
+    std::string messages;
 
     for (const auto& path : allPaths) {
         bool bHas = baseSnap.count(path) > 0;
@@ -550,19 +600,24 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
             if (o == t) { merged[path] = o; continue; }
             bool fc = false;
             merged[path] = mergeFileLines({}, o, t, branchName, fc);
-            if (fc) hasConflict = true;
+            if (fc) {
+                conflicts.insert(path);
+                messages += "CONFLICT (content): Merge conflict in " + path + "\n";
+            }
             continue;
         }
 
         if (!oHas) {
             if (t == b) continue;
-            hasConflict = true;
+            conflicts.insert(path);
+            messages += "CONFLICT (delete/modify): " + path + "\n";
             merged[path] = t;
             continue;
         }
         if (!tHas) {
             if (o == b) continue;
-            hasConflict = true;
+            conflicts.insert(path);
+            messages += "CONFLICT (delete/modify): " + path + "\n";
             merged[path] = o;
             continue;
         }
@@ -573,24 +628,31 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
 
         bool fc = false;
         merged[path] = mergeFileLines(b, o, t, branchName, fc);
-        if (fc) hasConflict = true;
+        if (fc) {
+            conflicts.insert(path);
+            messages += "CONFLICT (content): Merge conflict in " + path + "\n";
+        }
     }
 
-    if (hasConflict) {
-        mergeInProgress = true;
-        mergeTarget = target;
-        conflictedFiles.clear();
-        for (const auto& pair : merged) {
-            for (const auto& line : pair.second) {
-                if (line.find("<<<<<<<") == 0) {
-                    conflictedFiles.insert(pair.first);
-                    break;
-                }
+    checkUntrackedCollision(merged);
+
+    if (!conflicts.empty()) {
+
+        applySnapshot(rootDir, merged);
+
+        staging = merged;
+        for (const auto& path : conflicts) {
+            auto it = oursSnap.find(path);
+            if (it != oursSnap.end()) {
+                staging[path] = it->second;
+            } else {
+                staging.erase(path);
             }
         }
-        applySnapshot(rootDir, merged);
-        staging = merged;
-        return "Automatic merge failed; fix conflicts and then commit the result.";
+        mergeInProgress = true;
+        mergeTarget = target;
+        conflictedFiles = conflicts;
+        return messages + "Automatic merge failed; fix conflicts and then commit the result.";
     }
 
     int newId = static_cast<int>(commits.size()) + 1;
@@ -599,13 +661,12 @@ std::string Repository::merge(const std::string& branchName, const User& user) {
     commits.push_back(std::make_unique<Commit>(
         newId, parents, msg, user.getName(), user.getEmail(),
         currentTime(), merged));
+    applySnapshot(rootDir, merged);
     headCommit = newId;
     branches[currentBranch] = newId;
-    applySnapshot(rootDir, merged);
     staging = merged;
     return "Merge made by the 'recursive' strategy.";
 }
-
 
 int Repository::findMergeBase(int a, int b) const {
     std::set<int> ancA;
